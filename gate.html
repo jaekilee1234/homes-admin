@@ -25,6 +25,10 @@ input:focus{border-color:var(--navy);background:#fff}
 input.error{border-color:#e53e3e;background:#fff5f5}
 .error-msg{font-size:12px;color:#e53e3e;margin-bottom:12px;min-height:16px;display:none}
 .error-msg.show{display:block}
+.hint{font-size:13px;color:var(--gray);background:var(--soft);border-radius:10px;padding:10px 12px;margin-bottom:12px;line-height:1.5;word-break:keep-all;display:none}
+.hint.show{display:block}
+.hint b{color:var(--navy);font-weight:700;margin-right:4px}
+.btn:disabled{opacity:.6;cursor:default}
 .btn{width:100%;padding:14px;background:var(--navy);color:#fff;border:none;border-radius:12px;font-family:var(--font);font-size:15px;font-weight:700;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:8px;transition:opacity .15s;}
 .btn:hover{opacity:.88}
 .back-btn{margin-top:16px;background:none;border:none;font-family:var(--font);font-size:13px;color:var(--gray);cursor:pointer;display:flex;align-items:center;justify-content:center;gap:5px;}
@@ -53,6 +57,8 @@ input.error{border-color:#e53e3e;background:#fff5f5}
            onkeydown="if(event.key==='Enter')checkPw()">
   </div>
 
+  <p class="hint" id="hintEl"><b id="hintLabel">힌트</b><span id="hintText"></span></p>
+
   <p class="error-msg" id="errMsg">비밀번호가 올바르지 않습니다.</p>
 
   <button class="btn" id="submitBtn" onclick="checkPw()">
@@ -77,9 +83,6 @@ input.error{border-color:#e53e3e;background:#fff5f5}
 </div>
 
 <script>
-const SUPABASE_URL = 'https://zyeumxtemfmkbpviuxeo.supabase.co';
-const SUPABASE_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Inp5ZXVteHRlbWZta2Jwdml1eGVvIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODE4NTkzNTUsImV4cCI6MjA5NzQzNTM1NX0.5v8SehoApGrqDwuvtwNRWJcWaStcPnS94AD3FO33ya4';
-
 const BRANCH_INFO = {
   anam:          { nameKo:'홈즈 스튜디오 안암',   nameEn:'Homes Studio Anam',          brand:'studio' },
   seonjeongneung:{ nameKo:'홈즈 스튜디오 선정릉', nameEn:'Homes Studio Seonjeongneung', brand:'studio' },
@@ -94,19 +97,18 @@ const lang     = params.get('lang') || 'ko';
 const info     = BRANCH_INFO[branchId];
 const isKo     = lang === 'ko';
 
-let correctPw = null;
-let targetUrl = null;
+let checking = false;
 
-async function loadBranch() {
+async function loadHint() {
   try {
-    const res = await fetch(`${SUPABASE_URL}/rest/v1/branches?id=eq.${branchId}&select=password,url`, {
-      headers: { 'apikey': SUPABASE_KEY, 'Authorization': 'Bearer ' + SUPABASE_KEY }
-    });
+    const res = await fetch(`/api/gate?branch=${encodeURIComponent(branchId)}`);
+    if (!res.ok) return;
     const data = await res.json();
-    if (data && data[0]) {
-      correctPw = data[0].password;
-      targetUrl = data[0].url;
-    }
+    const hint = isKo ? data.hintKo : data.hintEn;
+    if (!hint) return;
+    document.getElementById('hintLabel').textContent = isKo ? '힌트' : 'Hint';
+    document.getElementById('hintText').textContent  = hint;
+    document.getElementById('hintEl').classList.add('show');
   } catch(e) { console.error(e); }
 }
 
@@ -129,32 +131,52 @@ if (info) {
   document.getElementById('card').innerHTML = `<p style="font-size:32px;margin-bottom:12px">🏠</p><p style="font-weight:700;font-size:16px;color:var(--navy);margin-bottom:8px">페이지를 찾을 수 없습니다</p><p style="font-size:13px;color:var(--gray)">올바른 링크로 다시 접속해 주세요.</p>`;
 }
 
-loadBranch();
+if (info) loadHint();
 
-function checkPw() {
-  if (!info) return;
-  const val   = document.getElementById('pwInput').value.replace(/\s/g, '');
+function showError(msg) {
+  const err = document.getElementById('errMsg');
+  err.textContent = msg;
+  err.classList.add('show');
+}
+
+async function checkPw() {
+  if (!info || checking) return;
   const input = document.getElementById('pwInput');
-  const err   = document.getElementById('errMsg');
+  const btn   = document.getElementById('submitBtn');
+  const val   = input.value.replace(/\s/g, '');
+  if (!val) { input.focus(); return; }
 
-  if (correctPw === null) {
-    err.textContent = isKo ? '잠시 후 다시 시도해 주세요.' : 'Please try again.';
-    err.classList.add('show');
-    return;
-  }
+  checking = true;
+  btn.disabled = true;
+  document.getElementById('errMsg').classList.remove('show');
+  input.classList.remove('error');
 
-  if (val === correctPw) {
-    err.classList.remove('show');
-    input.classList.remove('error');
-    document.getElementById('card').classList.add('success-mode');
-    document.getElementById('successOverlay').classList.add('show');
-    setTimeout(() => { window.location.href = targetUrl; }, 1200);
-  } else {
-    input.classList.add('error');
-    err.classList.add('show');
-    input.value = '';
-    input.focus();
-    input.animate([{transform:'translateX(0)'},{transform:'translateX(-6px)'},{transform:'translateX(6px)'},{transform:'translateX(0)'}],{duration:240,easing:'ease-out'});
+  try {
+    const res = await fetch('/api/gate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ branch: branchId, password: val })
+    });
+
+    if (res.ok) {
+      const { url } = await res.json();
+      document.getElementById('card').classList.add('success-mode');
+      document.getElementById('successOverlay').classList.add('show');
+      setTimeout(() => { window.location.href = url; }, 1200);
+    } else if (res.status === 401) {
+      input.classList.add('error');
+      showError(isKo ? '비밀번호가 올바르지 않습니다.' : 'Incorrect password.');
+      input.value = '';
+      input.focus();
+      input.animate([{transform:'translateX(0)'},{transform:'translateX(-6px)'},{transform:'translateX(6px)'},{transform:'translateX(0)'}],{duration:240,easing:'ease-out'});
+    } else {
+      showError(isKo ? '일시적인 오류입니다. 잠시 후 다시 시도해 주세요.' : 'Something went wrong. Please try again later.');
+    }
+  } catch(e) {
+    showError(isKo ? '인터넷 연결을 확인한 뒤 다시 시도해 주세요.' : 'Please check your connection and try again.');
+  } finally {
+    checking = false;
+    btn.disabled = false;
   }
 }
 
